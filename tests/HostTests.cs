@@ -139,6 +139,21 @@ namespace AIAnnotation
                         pref.Location = new Point(-9500, 50);
                         pref.Show();
                         Snapshot(pref, "settings");
+                        var tabs = (TabControl)pref.Controls[0].Controls[0];
+                        tabs.SelectedIndex = 1;
+                        var sheet = (FloorGrid)tabs.SelectedTab.Controls[0].Controls[1];
+                        string sample = "Floor\t\"Level\n(mPD)\"\t\"Height\n(m)\"\r\nTR/F\t65.00\t\r\n";
+                        for (int floor=20;floor>0;floor--)
+                            if(floor!=14 && floor!=4)
+                                sample += floor+"/F\t"+(floor*3+2)+".00\t3.00\r\n";
+                        sample += "G/F\t1.00\t4.00\r\nB1/F\t-2.50\t3.50";
+                        sheet.PasteTable(sample);
+                        Assert(sheet.Rows.Count==21 && (string)sheet[1,0].Value=="65.00" &&
+                               (string)sheet[2,0].Value=="", "WPS render");
+                        Assert(sheet.SavedText().Contains("B1/F\t-2.50\t3.50"),"basement saved");
+                        Snapshot(pref, "floors");
+                        sheet.FirstDisplayedScrollingRowIndex = sheet.Rows.Count-1;
+                        Snapshot(pref, "floors-end");
                         pref.Hide();
                     }
                     new Job(panel).Run(

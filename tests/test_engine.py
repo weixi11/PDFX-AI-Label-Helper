@@ -63,6 +63,17 @@ class PipeTests(unittest.TestCase):
         self.assertEqual(self.call("scope",total="8")["summary"],"8.000")
         self.assertIn("error",self.call("scope",total="-3"))
 
+    def test_wps_table(self):
+        self.settings.update(elevation_table_enabled=True, elevation_table_text=(
+            'Floor\t"Level\n(mPD)"\t"Height\n(m)"\r\nTR/F\t25.50\t\r\n'
+            '5/F\t22.50\t3.00\r\n3/F\t19.50\t3.00\r\nG/F\t2.50\t4.00\r\nB1/F\t-1.50\t4.00'))
+        floors = self.call("floors")["floors"]
+        self.assertEqual(floors, ["5F","3F","G","B1F"])
+        self.settings.update(scope_start_floor="B1F",scope_end_floor="5F")
+        self.assertEqual(self.call("scope")["summary"],"14.000")
+        self.settings["elevation_table_text"]="TR/F\t25.5\t\n2/F\t22.5\t3.0"
+        self.assertEqual(self.call("floors")["floors"],["2F"])
+
     def test_malformed_image_and_recovery(self):
         self.assertIn("error",self.call(image="invalid"))
         self.assertEqual(self.call("models")["models"],["vision"])

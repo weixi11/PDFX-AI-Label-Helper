@@ -139,7 +139,7 @@ namespace AIAnnotation
         {
             owner = plugin;
             opt = settings;
-            Text = "AI 标注助手   ·   1.0.1";
+            Text = "AI 标注助手   ·   1.0.2";
             MinimumSize = new Size(D(456), D(424));
             Size = new Size(D(510), D(655));
             StartPosition = FormStartPosition.CenterParent;

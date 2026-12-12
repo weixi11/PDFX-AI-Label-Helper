@@ -11,7 +11,7 @@ from .models import AnalysisGroup, AnalysisResult
 
 CODE_RE = re.compile(r"^(?P<system>[^/]+)/(?P<material>[^/]+)/(?P<diameter>[^/]+)/(?P<length>[^/]+)/$")
 POINT_RE = re.compile(
-    r"(?i)(?:(?P<floor>\d+\s*/?\s*F|[A-Z]{1,5}/F)\s+)?"
+    r"(?i)(?:(?P<floor>B?\d+\s*/?\s*F|[A-Z]{1,5}/F)\s+)?"
     r"(?<![A-Z])(?P<point>[FT]\s*/\s*[AB]|[HL]\s*/\s*L|U\s*/\s*G)(?![A-Z])"
 )
 DIAMETER_RE = re.compile(r"[Øø⌀Φφ]\s*(\d+(?:\.\d+)?)")

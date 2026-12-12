@@ -5,7 +5,7 @@
 }
 .assembly AIAnnotation.Bootstrap
 {
-  .ver 1:0:1:0
+  .ver 1:0:2:0
 }
 .module AIAnnotation.pvp
 .corflags 0x00000000

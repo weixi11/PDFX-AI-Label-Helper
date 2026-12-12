@@ -90,6 +90,35 @@ namespace AIAnnotation
             Check(!project.IsExample && project.rule_file == "rules/project_rules.md");
             s.UseProjectRules();
             Check(s.rule_file == "test.md");
+            var rows = FloorText.Parse("Floor\t\"Level\n(mPD)\"\t\"Height\n(m)\"\r\nTR/F\t15.50\t\r\n3/F\t12.00\t3.50");
+            Check(rows.Count == 2 && rows[0][2] == "" && rows[1][1] == "12.00");
+            Check(FloorText.Parse("楼层,层高\nG/F,3.5")[0][2] == "3.5");
+            Check(FloorText.Parse("2/F\t3.20\n1/F\t3.50")[0][1] == "");
+            Check(FloorText.Parse("Height (m)\tFloor\tLevel (mPD)\n4.00\tB1/F\t-4.00")[0][1] == "-4.00");
+            Check(FloorText.Key("B1/F") == "B1F" && FloorText.Key("5 F") == "5F");
+            using (var info = new System.Windows.Forms.Label())
+            using (var grid = new FloorGrid(info.Font, info))
+            {
+                string legacy = "Floor\tHeight\n3/F\t3.60\n2/F\t3.00";
+                grid.LoadTable(legacy);
+                Check(grid.SavedText() == legacy);
+                grid.PasteTable("Floor\tLevel\tHeight\nTR/F\t6.5\t\nG/F\t2.50\t4.00\nB1/F\t-1.50\t4.00");
+                Check(grid.SavedText().Contains("TR/F\t6.5\t\r\nG/F\t2.50\t4.00"));
+                Check(info.Text.Contains("8.000"));
+                grid[2,1].Value = "-1";
+                Block(() => grid.SavedText());
+                grid[2,1].Value = "4";
+                grid[0,2].Value = "G/F";
+                Block(() => grid.SavedText());
+                grid.Restore();
+                Check(grid.SavedText() == legacy);
+                grid.InsertFloor();
+                Check(grid.Rows.Count == 3);
+                grid.RemoveFloors();
+                Check(grid.Rows.Count == 2);
+                Block(() => grid.PasteTable("invalid"));
+                Check(grid.SavedText() == legacy);
+            }
             Console.WriteLine("Native tests passed: " + count);
         }
     }

@@ -3,17 +3,20 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from .profile import rules
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+import csv
+from io import StringIO
 import re
 
 
 HEADER_ALIASES = {
-    "floor": {"floor", "fl", "storey", "story", "level_name", "楼层"},
+    "floor": {"floor", "fl", "storey", "story", "levelname", "楼层"},
     "level": {"level", "elevation", "rl", "标高"},
     "height": {"height", "ht", "h", "层高"},
 }
 
 NUMERIC_RE = re.compile(r"^-?\d+(?:\.\d+)?$")
 NUMERIC_FLOOR_RE = re.compile(r"(?i)^\s*(\d+)\s*/?\s*F\s*$")
+BASEMENT_RE = re.compile(r"^B(\d+)(?:/?F)?$")
 ALPHA_FLOOR_RE = re.compile(r"(?i)^\s*([A-Z]{1,5})\s*/?\s*F?\s*$")
 
 
@@ -189,13 +192,26 @@ def parse_elevation_table(text: str) -> ElevationTable:
     if not text.strip():
         return ElevationTable()
 
-    raw_rows = [_split_row(line) for line in text.splitlines() if line.strip()]
+    # Quoted WPS headers may contain actual line breaks. Preserve trailing
+    # empty cells so a roof elevation never becomes a storey height.
+    text = text.lstrip("\ufeff")
+    delimiter = "\t" if "\t" in text else "," if "," in text else None
+    if delimiter:
+        records = csv.reader(StringIO(text, newline=""), delimiter=delimiter)
+        raw_rows = [[cell.strip() for cell in row] for row in records if any(c.strip() for c in row)]
+    else:
+        raw_rows = [_split_row(line) for line in text.splitlines() if line.strip()]
     if not raw_rows:
         return ElevationTable()
 
     header_map = _detect_header(raw_rows[0])
+    has_header = bool(header_map)
+    if not has_header and any(len(row) == 3 for row in raw_rows) and all(
+        len(row) <= 3 and normalize_floor_name(row[0]) for row in raw_rows
+    ):
+        header_map = {"floor": 0, "level": 1, "height": 2}
     rows: list[ElevationRow] = []
-    start_index = 1 if header_map else 0
+    start_index = 1 if has_header else 0
 
     for raw_cells in raw_rows[start_index:]:
         row = _parse_row_with_header(raw_cells, header_map) if header_map else _parse_row_heuristically(raw_cells)
@@ -230,7 +246,8 @@ def _detect_header(cells: list[str]) -> dict[str, int] | None:
 
 
 def _normalize_header_cell(cell: str) -> str:
-    return re.sub(r"[\s./_-]+", "", cell.strip().lower())
+    name = re.sub(r'[\s"./_-]+', "", cell.lower())
+    return re.sub(r"[(（](?:mpd|m|米)[)）]$", "", name)
 
 
 def _parse_row_with_header(cells: list[str], header_map: dict[str, int] | None) -> ElevationRow | None:
@@ -275,6 +292,10 @@ def normalize_floor_name(value: str) -> str:
 
     stripped = value.strip().upper().replace(".", "")
     stripped = re.sub(r"\s+", "", stripped)
+
+    basement = BASEMENT_RE.fullmatch(stripped)
+    if basement:
+        return f"B{basement.group(1)}F"
 
     numeric_match = NUMERIC_FLOOR_RE.match(stripped)
     if numeric_match:

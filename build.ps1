@@ -17,6 +17,7 @@ if($LASTEXITCODE){throw 'SDK import failed'}
 $sources=@(Get-ChildItem src -Filter *.cs | ForEach-Object FullName)
 if($HostTests){$sources+=@('/define:HOSTTEST','tests\HostTests.cs')}
 $refs=@("/r:$interop\AIAnnotation.Interop.dll",'/r:System.Windows.Forms.dll','/r:System.Drawing.dll','/r:System.Web.Extensions.dll','/r:System.IO.Compression.dll','/r:System.IO.Compression.FileSystem.dll')
+$refs += '/r:Microsoft.VisualBasic.dll'
 Invoke-Compiler /target:library "/out:$out\AIAnnotation.Core.dll" @refs @sources
 & "$framework\ilasm.exe" /nologo /quiet /dll /x64 "/output:$out\AIAnnotation.pvp" tools\Bootstrap.il
 if($LASTEXITCODE){throw 'Bootstrap failed'}

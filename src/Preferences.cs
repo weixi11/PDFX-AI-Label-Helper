@@ -9,10 +9,12 @@ namespace AIAnnotation
     internal sealed class Preferences : View
     {
         const string Go = "https://opencode.ai/inference/go/openai/v1";
-        internal const string VersionTag = "v1.0.1";
+        internal const string VersionTag = "v1.0.2";
         readonly Plugin plugin;
         readonly ComboBox provider, model;
-        readonly TextBox endpoint, key, rule, table, shortcut, notes;
+        readonly TextBox endpoint, key, rule, shortcut, notes;
+        readonly FloorGrid table;
+        readonly TabControl tabs;
         readonly Button download, models, importKey, check;
         readonly LabelText status;
         string latest, custom;
@@ -31,7 +33,7 @@ namespace AIAnnotation
             root.AutoSize = false;
             root.Dock = DockStyle.Fill;
             Controls.Add(root);
-            var tabs = new TabControl { Dock = DockStyle.Fill };
+            tabs = new TabControl { Dock = DockStyle.Fill };
             Row(root, tabs);
             root.RowStyles[0] = new RowStyle(SizeType.Percent, 100);
             var api = Tab(tabs, "识别与接口");
@@ -88,16 +90,18 @@ namespace AIAnnotation
             Row(api, TextOf("仅向所选接口发送选区、规则和计算上下文。密钥保存在本机。"));
             Row(api, TextOf("计算参数见 calculation.json，重新分析时自动读取最新规则。"));
             var floors = Tab(tabs, "楼层表");
-            Row(floors, TextOf("从 Excel 粘贴楼层和层高，按楼层从高到低排列。"));
-            table = Input(Value.elevation_table_text);
-            table.Multiline = true;
-            table.AcceptsReturn = true;
-            table.AcceptsTab = true;
-            table.WordWrap = false;
-            table.ScrollBars = ScrollBars.Both;
-            table.Height = D(300);
+            floors.AutoSize = false;
+            floors.Dock = DockStyle.Fill;
+            var info = TextOf("");
+            table = new FloorGrid(Font, info);
+            var actions = Grid(100, 0, 0, 0, 0);
+            Row(actions, TextOf("从高到低排列"), Btn("粘贴整表", table.PasteClipboard, true),
+                Btn("插入行", table.InsertFloor), Btn("删除行", table.RemoveFloors), Btn("还原", table.Restore));
+            Row(floors, actions);
             Row(floors, table);
-            Row(floors, TextOf("示例列名    Floor      Level      Height    ·    单位为米"));
+            floors.RowStyles[1] = new RowStyle(SizeType.Percent, 100);
+            Row(floors, info);
+            table.LoadTable(Value.elevation_table_text);
             var update = Tab(tabs, "关于与更新");
             Row(update, TextOf("AI 标注助手     " + VersionTag + "    ·    Windows x64"));
             var buttons = Grid(33, 34, 33);
@@ -134,6 +138,16 @@ namespace AIAnnotation
             tab.Controls.Add(grid);
             return grid;
         }
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if (keyData == (Keys.Control | Keys.V) && tabs != null && tabs.SelectedIndex == 1 &&
+                table != null && !table.ContainsFocus)
+            {
+                table.PasteClipboard();
+                return true;
+            }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
         void Import()
         {
             using (var d = Settings.ImportPicker())
@@ -146,7 +160,7 @@ namespace AIAnnotation
                 model.Text = Value.model;
                 key.Text = Value.api_key;
                 rule.Text = Value.rule_file;
-                table.Text = Value.elevation_table_text;
+                table.LoadTable(Value.elevation_table_text);
                 shortcut.Text = Value.hotkey;
                 status.Text = "已导入，保存后生效。";
             }
@@ -165,16 +179,19 @@ namespace AIAnnotation
             Value.api_key = key.Text.Trim();
             Value.rule_file = rule.Text.Trim();
             Value.hotkey = shortcut.Text.Trim();
-            if (Value.elevation_table_text != table.Text)
-            {
-                Value.scope_start_floor = Value.scope_end_floor = Value.total = "";
-            }
-            Value.elevation_table_text = table.Text;
             return Value;
         }
         void Save()
         {
             Read();
+            string text;
+            try { text = table.SavedText(); }
+            catch (IOException) { tabs.SelectedIndex = 1; table.Focus(); throw; }
+            if (Value.elevation_table_text != text)
+            {
+                Value.scope_start_floor = Value.scope_end_floor = Value.total = "";
+            }
+            Value.elevation_table_text = text;
             HotkeyBinding hot;
             if (!HotkeyBinding.TryParse(Value.hotkey, out hot))
                 throw new IOException("快捷键格式无效，例如 Ctrl+Alt+Q。");
