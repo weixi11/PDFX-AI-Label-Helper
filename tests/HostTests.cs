@@ -214,10 +214,10 @@ namespace AIAnnotation
             settings.base_url = "http://127.0.0.1:" + port + "/v1";
             settings.api_key = "fixture";
             settings.model = "vision";
-            settings.rule_file = "rules/test.md";
+            settings.rule_file = "rules/example.md";
             settings.upvc_override_enabled = false;
             settings.unique_suffix_enabled = false;
-            File.WriteAllText(Path.Combine(Data, settings.rule_file), "synthetic");
+            File.WriteAllText(Path.Combine(Data, "rules/project_rules.md"), "synthetic");
             BeginPick();
             Assert(IsPicking && doc.ActiveTool.ID == tool.ID, "active PDF tool");
             var a = new PXC_Point { x = 60, y = 650 };
@@ -225,6 +225,14 @@ namespace AIAnnotation
             tool.TestRegion(view, layout.PagePointToDevicePoint(0, ref a, true),
                             layout.PagePointToDevicePoint(0, ref b, true));
             Assert(!IsPicking && panel.Busy, "gesture submitted");
+            Assert(settings.rule_file == "rules/project_rules.md", "original project rules selected");
+            var preview = Array.Find(panel.OwnedForms, f => f is CapturePreview) as CapturePreview;
+            Assert(preview != null && preview.Visible && !preview.Modal, "automatic floating preview");
+            preview.TestHover();
+            Snapshot(preview, "floating");
+            int prior = preview.Width;
+            preview.TestZoom();
+            Assert(preview.Width > prior, "preview wheel zoom");
             var wait = new Timer { Interval = 200 };
             int ticks = 0;
             wait.Tick += delegate
@@ -250,6 +258,12 @@ namespace AIAnnotation
                            "card fill");
                     doc.OperationHistory.Undo(1, 0);
                     Assert(item.Data.Contents == old, "card undo");
+                    BeginPick();
+                    Assert(IsPicking && !preview.Visible, "preview hidden during picking");
+                    Pause();
+                    Assert(preview.Visible && !panel.Busy, "preview restored after cancel");
+                    preview.TestDismiss();
+                    Assert(!preview.Visible && !panel.Busy, "double click hides only preview");
                     Log("END OK");
                 }
                 catch (Exception e)

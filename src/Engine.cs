@@ -33,6 +33,21 @@ namespace AIAnnotation
                 throw new InvalidDataException("设置为空");
             return s;
         }
+        internal bool IsExample
+        {
+            get {
+                if (String.IsNullOrWhiteSpace(rule_file)) return false;
+                var path = Path.GetFullPath(Path.Combine(Plugin.Data, rule_file));
+                return String.Equals(path, Path.Combine(Plugin.Data, "rules", "example.md"),
+                                     StringComparison.OrdinalIgnoreCase);
+            }
+        }
+        internal void UseProjectRules()
+        {
+            const string project = "rules/project_rules.md";
+            if ((String.IsNullOrWhiteSpace(rule_file) || IsExample) && File.Exists(Path.Combine(Plugin.Data, project)))
+                rule_file = project;
+        }
         internal static Settings Load()
         {
             var rules = Path.Combine(Plugin.Data, "rules");
@@ -43,7 +58,9 @@ namespace AIAnnotation
                 if (!File.Exists(dest))
                     File.Copy(Path.Combine(Plugin.Bin, "AIAnnotation", "rules", name), dest);
             }
-            return File.Exists(PathName) ? Read(PathName) : new Settings();
+            var settings = File.Exists(PathName) ? Read(PathName) : new Settings();
+            settings.UseProjectRules();
+            return settings;
         }
         internal void Save()
         {

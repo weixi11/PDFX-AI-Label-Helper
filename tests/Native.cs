@@ -82,6 +82,14 @@ namespace AIAnnotation
             var imported = Settings.Import(Settings.PathName);
             Check(imported.imported && File.ReadAllText(Path.Combine(dir, imported.rule_file)) == "test");
             Check(Settings.Read(Settings.PathName).rule_file == "test.md");
+            var project = new Settings();
+            project.UseProjectRules();
+            Check(project.IsExample);
+            File.WriteAllText(Path.Combine(dir, "rules", "project_rules.md"), "test rule");
+            project.UseProjectRules();
+            Check(!project.IsExample && project.rule_file == "rules/project_rules.md");
+            s.UseProjectRules();
+            Check(s.rule_file == "test.md");
             Console.WriteLine("Native tests passed: " + count);
         }
     }

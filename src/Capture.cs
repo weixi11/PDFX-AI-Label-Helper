@@ -1,5 +1,4 @@
 using System;
-using System.Drawing;
 using System.Windows.Forms;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -46,7 +45,7 @@ namespace AIAnnotation
                 return false;
             var fg = GetForegroundWindow();
             return fg != IntPtr.Zero && IsWindowEnabled(fg) &&
-                   (fg == activeHost || (panel != null && panel.IsHandleCreated && fg == panel.Handle));
+                   (fg == activeHost || (panel != null && panel.HasFocusWindow(fg)));
         }
         partial void OnTick()
         {
@@ -177,79 +176,6 @@ namespace AIAnnotation
                 Pause();
             if (panel != null)
                 panel.Dispose();
-        }
-    }
-
-    internal sealed class ScreenBox : Form
-    {
-        readonly Bitmap screen;
-        Point? origin;
-        Rectangle area;
-        internal Bitmap Result;
-        internal ScreenBox()
-        {
-            AutoScaleMode = AutoScaleMode.None;
-            FormBorderStyle = FormBorderStyle.None;
-            StartPosition = FormStartPosition.Manual;
-            Bounds = SystemInformation.VirtualScreen;
-            ShowInTaskbar = false;
-            TopMost = true;
-            DoubleBuffered = true;
-            Cursor = Cursors.Cross;
-            screen = new Bitmap(Width, Height);
-            using (var g = Graphics.FromImage(screen)) g.CopyFromScreen(Left, Top, 0, 0, Size);
-        }
-        protected override void OnMouseDown(MouseEventArgs e)
-        {
-            if (e.Button != MouseButtons.Left)
-            {
-                Close();
-                return;
-            }
-            origin = e.Location;
-            Capture = true;
-        }
-        protected override void OnMouseMove(MouseEventArgs e)
-        {
-            if (!origin.HasValue)
-                return;
-            var p = origin.Value;
-            area =
-                Rectangle.Intersect(ClientRectangle, Rectangle.FromLTRB(Math.Min(p.X, e.X), Math.Min(p.Y, e.Y),
-                                                                        Math.Max(p.X, e.X), Math.Max(p.Y, e.Y)));
-            Invalidate();
-        }
-        protected override void OnMouseUp(MouseEventArgs e)
-        {
-            if (!origin.HasValue)
-                return;
-            OnMouseMove(e);
-            if (area.Width >= 8 && area.Height >= 8)
-                Result = screen.Clone(area, screen.PixelFormat);
-            Close();
-        }
-        protected override void OnKeyDown(KeyEventArgs e)
-        {
-            if (e.KeyCode == Keys.Escape)
-                Close();
-        }
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            var g = e.Graphics;
-            g.DrawImageUnscaled(screen, 0, 0);
-            using (var shade = new SolidBrush(Color.FromArgb(85, 0, 0, 0)))
-                g.FillRectangle(shade, ClientRectangle);
-            if (!area.IsEmpty)
-            {
-                g.DrawImage(screen, area, area, GraphicsUnit.Pixel);
-                g.DrawRectangle(Pens.DeepSkyBlue, area);
-            }
-        }
-        protected override void Dispose(bool disposing)
-        {
-            if (disposing && screen != null)
-                screen.Dispose();
-            base.Dispose(disposing);
         }
     }
 }

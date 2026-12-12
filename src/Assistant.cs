@@ -104,8 +104,15 @@ namespace AIAnnotation
         readonly ComboBox start, end;
         readonly LabelText state, scope;
         readonly TableLayoutPanel results, scopeGrid;
-        readonly Button pick, screen, again, options, stop;
-        readonly PictureBox preview;
+        readonly Button pick, again, options, stop, reopen;
+        readonly CapturePreview preview = new CapturePreview();
+        bool restorePreview;
+
+        internal bool HasFocusWindow(IntPtr handle)
+        {
+            return (IsHandleCreated && handle == Handle) ||
+                   (preview.Visible && preview.IsHandleCreated && handle == preview.Handle);
+        }
         readonly CheckBox table, material, type, unique, upvc, pin;
         readonly Timer elapsed = new Timer { Interval = 500 };
         readonly Timer delay = new Timer { Interval = 350 };
@@ -121,14 +128,18 @@ namespace AIAnnotation
         internal bool Busy
         {
             get {
-                return active != null || OwnedForms.Length > 0 || !Enabled;
+                if (active != null || !Enabled)
+                    return true;
+                foreach (var form in OwnedForms)
+                    if (form != preview && form.Visible) return true;
+                return false;
             }
         }
         internal Assistant(Plugin plugin, Settings settings)
         {
             owner = plugin;
             opt = settings;
-            Text = "AI 标注助手   ·   1.0.0";
+            Text = "AI 标注助手   ·   1.0.1";
             MinimumSize = new Size(D(456), D(424));
             Size = new Size(D(510), D(655));
             StartPosition = FormStartPosition.CenterParent;
@@ -148,12 +159,11 @@ namespace AIAnnotation
             root.Dock = DockStyle.Fill;
             root.AutoSize = false;
             Controls.Add(root);
-            var bar = Grid(30, 25, 25, 20);
+            var bar = Grid(40, 35, 25);
             pick = Btn("框选识别", plugin.BeginPick, true);
-            screen = Btn("桌面截图", Desktop);
             again = Btn("重新分析", Analyze);
             options = Btn("设置", Edit);
-            Row(bar, pick, screen, again, options);
+            Row(bar, pick, again, options);
             Row(root, bar);
             var inputs = Grid(0, 100, 0, 0);
             floor = Input("");
@@ -165,7 +175,7 @@ namespace AIAnnotation
                     Stale();
                 }
             };
-            pin = Option("始终置顶", delegate(bool v) { opt.always_on_top = TopMost = v; });
+            pin = Option("始终置顶", delegate(bool v) { opt.always_on_top = preview.TopMost = TopMost = v; });
             table = Option("楼层表", delegate(bool v) {
                 opt.elevation_table_enabled = v;
                 total.Clear();
@@ -206,21 +216,33 @@ namespace AIAnnotation
             scroll.Controls.Add(results);
             Row(root, scroll);
             root.RowStyles[root.RowCount - 1] = new RowStyle(SizeType.Percent, 100);
-            var status = Grid(0, 100, 0, 0);
-            preview = new PictureBox { Width = D(62), Height = D(42), Cursor = Cursors.Hand,
-                                       SizeMode = PictureBoxSizeMode.Zoom, Visible = false };
-            preview.Click += delegate
-            {
-                Preview();
+            var status = Grid(100, 0, 0, 0);
+            reopen = Btn("查看选区", ShowPreview);
+            reopen.Visible = false;
+            preview.VisibleChanged += delegate {
+                if (!Disposing && !IsDisposed)
+                    reopen.Visible = image != null && !preview.Visible;
             };
-            tips.SetToolTip(preview, "点击查看原图");
+            VisibleChanged += delegate {
+                if (Disposing || IsDisposed) return;
+                if (!Visible)
+                {
+                    restorePreview = preview.Visible;
+                    preview.Hide();
+                }
+                else if (restorePreview)
+                {
+                    restorePreview = false;
+                    ShowPreview();
+                }
+            };
             state = TextOf("");
             state.ForeColor = accent;
             state.Dock = DockStyle.Fill;
             state.TextAlign = ContentAlignment.MiddleLeft;
             stop = Btn("取消", Cancel);
             stop.Visible = false;
-            Row(status, preview, state, stop, Btn("日志", delegate { OpenDir("logs"); }));
+            Row(status, state, reopen, stop, Btn("日志", delegate { OpenDir("logs"); }));
             Row(root, status);
             elapsed.Tick += delegate
             {
@@ -294,7 +316,7 @@ namespace AIAnnotation
             syncing = true;
             floor.Text = opt.height;
             total.Text = opt.total;
-            pin.Checked = TopMost = opt.always_on_top;
+            pin.Checked = preview.TopMost = TopMost = opt.always_on_top;
             table.Checked = opt.elevation_table_enabled;
             type.Checked = opt.show_type_enabled;
             material.Checked = opt.show_material_enabled;
@@ -320,6 +342,8 @@ namespace AIAnnotation
             title.ForeColor = accent;
             Row(results, title);
             Row(results, TextOf("识别后，选中一条测量标注，再点击结果旁的「填入」。"));
+            if (!opt.IsExample && !String.IsNullOrWhiteSpace(opt.rule_file))
+                Row(results, TextOf("当前规则    " + Path.GetFileName(opt.rule_file)));
             Row(results, Btn("导入原助手设置和规则", Import));
             Row(results, TextOf("仅发送框选图片、识别规则和计算上下文至所选接口。"));
             Status(String.IsNullOrWhiteSpace(opt.model) ? "先导入设置，或在「设置」中选择接口和模型。"
@@ -431,37 +455,10 @@ namespace AIAnnotation
             state.Text = text;
             tips.SetToolTip(state, text);
         }
-        void Desktop()
+        void ShowPreview()
         {
-            uint id = owner.Current == null ? 0 : owner.Current.ID;
-            Hide();
-            Bitmap capture = null;
-            try
-            {
-                using (var box = new ScreenBox())
-                {
-                    box.ShowDialog();
-                    capture = box.Result;
-                }
-            }
-            finally
-            {
-                Show();
-            }
-            if (capture != null)
-                Captured(capture, id);
-        }
-        void Preview()
-        {
-            if (image == null)
-                return;
-            using (var w = new Form { Text = "选区预览", Size = new Size(D(680), D(420)),
-                                      StartPosition = FormStartPosition.CenterParent })
-            {
-                w.Controls.Add(
-                    new PictureBox { Dock = DockStyle.Fill, SizeMode = PictureBoxSizeMode.Zoom, Image = image });
-                w.ShowDialog(this);
-            }
+            if (image != null && Visible && !preview.Visible)
+                preview.Show(this);
         }
         internal void Captured(Bitmap bitmap, uint id)
         {
@@ -473,15 +470,15 @@ namespace AIAnnotation
             if (image != null)
                 image.Dispose();
             image = bitmap;
-            preview.Image = image;
-            preview.Visible = true;
+            preview.SetImage(image, Bounds);
+            ShowPreview();
             docId = id;
             Clear();
             Analyze();
         }
         void BusyState(bool busy)
         {
-            foreach (var c in new Control[] { pick, screen, again, options, table, floor, scopeGrid, results })
+            foreach (var c in new Control[] { pick, again, options, table, floor, scopeGrid, results })
                 c.Enabled = !busy;
             stop.Visible = busy;
             if (busy)
@@ -510,7 +507,7 @@ namespace AIAnnotation
         {
             if (image == null)
             {
-                Status("请先框选 PDF 或进行桌面截图。");
+                Status("请先在 PDF 中框选。");
                 return;
             }
             if (active != null)
@@ -521,10 +518,18 @@ namespace AIAnnotation
                 Status("请先设置模型和 API Key，再点「重新分析」。");
                 return;
             }
-            if (opt.rule_file == "rules/example.md" &&
-                MessageBox.Show(this, "正在使用示例规则和计算配置。确认仅用于测试，并发送当前选区到模型？",
-                                "示例配置", MessageBoxButtons.OKCancel) != DialogResult.OK)
+            opt.UseProjectRules();
+            if (String.IsNullOrWhiteSpace(opt.rule_file) || !File.Exists(Path.Combine(Plugin.Data, opt.rule_file)))
+            {
+                Status("未找到规则文件，请在设置中指定原项目规则。");
                 return;
+            }
+            if (opt.IsExample)
+            {
+                Welcome();
+                Status("当前为示例规则，请导入原助手规则或在设置中选用项目文件。");
+                return;
+            }
             Save();
             var snapshot = (Bitmap)image.Clone();
             var settings = Json.New().Deserialize<Settings>(Json.New().Serialize(opt));
@@ -532,154 +537,157 @@ namespace AIAnnotation
             BusyState(true);
             Clear();
             active = new Job(this);
-        active.Queue(delegate {
-            using(snapshot)
-            using(var stream = new MemoryStream()){
-                snapshot.Save(stream, ImageFormat.Png);
-                string png = Convert.ToBase64String(stream.GetBuffer(), 0, (int)stream.Length);
-                return Json.New().Serialize(new { action = "analyze", settings, height = h, total = sum, image = png });
+            active.Queue(delegate {
+                using (snapshot)
+                using (var stream = new MemoryStream())
+                {
+                    snapshot.Save(stream, ImageFormat.Png);
+                    string png = Convert.ToBase64String(stream.GetBuffer(), 0, (int)stream.Length);
+                    return Json.New().Serialize(new { action = "analyze", settings, height = h, total = sum, image = png });
+                }
+            }, OnAnalysis);
         }
-    }
-    , delegate(Response res)
-    {
-        if (res.progress != null)
+
+        void OnAnalysis(Response res)
         {
-            stage = res.progress;
-            Status(stage);
-            return;
-        }
-        active = null;
-        BusyState(false);
-        if (res.error != null)
-        {
-            Status("分析失败  ·  " + watch.Elapsed.TotalSeconds.ToString("0.0") + " 秒");
-            Row(results, TextOf(res.error));
-            return;
-        }
-        DrawGroups(res.groups ?? new Group[0]);
-    });
-}
-void Clear()
-{
-    refresh.Clear();
-    fillButtons.Clear();
-    while (results.Controls.Count > 0)
-        results.Controls[0].Dispose();
-    results.RowStyles.Clear();
-    results.RowCount = 0;
-}
-internal void DrawGroups(Group[] groups)
-{
-    Clear();
-    results.SuspendLayout();
-    int no = 0;
-    foreach (var group in groups)
-    {
-        var card = Grid(100);
-        card.BackColor = Color.White;
-        card.Margin = new Padding(0, 0, 0, D(7));
-        card.Padding = new Padding(D(6));
-        var header = TextOf((++no).ToString("00") + "   " + group.source_text);
-        header.ForeColor = accent;
-        Row(card, header);
-        Row(card, TextOf("置信度  " + (group.confidence == "high"     ? "高"
-                                       : group.confidence == "medium" ? "中"
-                                                                      : "低")));
-        foreach (var warning in group.warnings ?? new string[0])
-        {
-            var hint = TextOf(warning);
-            hint.ForeColor = Color.SaddleBrown;
-            Row(card, hint);
-        }
-        Lines(card, "地上", group.above_results, group.above_result);
-        Lines(card, "地下", group.below_results, group.below_result);
-        if (group.calculations != null && group.calculations.Length > 0)
-        {
-            var detail =
-                Input(String.Join("\r\n\r\n", group.calculations).Replace("\r\n", "\n").Replace("\n", "\r\n"));
-            detail.ReadOnly = true;
-            detail.Multiline = true;
-            detail.ScrollBars = ScrollBars.Vertical;
-            detail.Height = D(84);
-            detail.Visible = false;
-            Row(card, Btn("计算依据", delegate { detail.Visible = !detail.Visible; }));
-            Row(card, detail);
-        }
-        Row(results, card);
-    }
-    results.ResumeLayout();
-    Status("识别 " + no + " 组  ·  " + watch.Elapsed.TotalSeconds.ToString("0.0") + " 秒");
-}
-internal static string Format(string original, Settings s)
-{
-    var m = Regex.Match(original.Trim(), @"^([^/]+)/([^/]+)/([^/]+)/([^/]+)/(1/)?$");
-    if (!m.Success)
-        return original;
-    return (s.show_type_enabled ? m.Groups[1].Value + "/" : "") +
-           (s.show_material_enabled ? (s.upvc_override_enabled ? "UPVC" : m.Groups[2].Value) + "/" : "") +
-           m.Groups[3].Value + "/" + m.Groups[4].Value + "/" +
-           (s.unique_suffix_enabled || m.Groups[5].Success ? "1/" : "");
-}
-void Lines(TableLayoutPanel card, string zone, string[] lines, string fallback)
-{
-    if (lines == null || lines.Length == 0)
-        lines = (fallback ?? "").Split(new[] { '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries);
-    foreach (string code in lines)
-    {
-        var line = Grid(0, 100, 0, 0);
-        string generated = Format(code, opt);
-        var text = Input(generated);
-        var copy = Btn("复制", delegate {
-            Clipboard.SetText(text.Text.Trim());
-            Status("已复制当前结果。");
-        });
-        Button fill = null;
-        fill = Btn("填入", delegate {
-            try
+            if (res.progress != null)
             {
-                if (text.Text.IndexOf("PENDING", StringComparison.OrdinalIgnoreCase) >= 0)
-                    throw new IOException("请先核实并修改待确认长度。");
-                Label.Fill(owner.Current, docId, text.Text);
-                fill.Text = "已填入";
-                Status("已填入并读回，可用 Ctrl+Z 撤销。");
+                stage = res.progress;
+                Status(stage);
+                return;
             }
-            catch (Exception ex)
+            active = null;
+            BusyState(false);
+            if (res.error != null)
             {
-                fill.Text = "填入";
-                Status(ex.Message);
+                Status("分析失败  ·  " + watch.Elapsed.TotalSeconds.ToString("0.0") + " 秒");
+                Row(results, TextOf(res.error));
+                return;
             }
-        }, true);
-        fillButtons.Add(fill);
-        text.TextChanged += delegate
+            DrawGroups(res.groups ?? new Group[0]);
+        }
+        void Clear()
         {
-            fill.Text = "填入";
-        };
-        refresh.Add(delegate {
-            bool manual = text.Text != generated;
-            generated = Format(code, opt);
-            if (!manual)
-                text.Text = generated;
-            tips.SetToolTip(text, manual ? "手工修改的内容已保留。" : text.Text);
-        });
-        Row(line, TextOf(zone), text, copy, fill);
-        Row(card, line);
+            refresh.Clear();
+            fillButtons.Clear();
+            while (results.Controls.Count > 0)
+                results.Controls[0].Dispose();
+            results.RowStyles.Clear();
+            results.RowCount = 0;
+        }
+        internal void DrawGroups(Group[] groups)
+        {
+            Clear();
+            results.SuspendLayout();
+            int no = 0;
+            foreach (var group in groups)
+            {
+                var card = Grid(100);
+                card.BackColor = Color.White;
+                card.Margin = new Padding(0, 0, 0, D(7));
+                card.Padding = new Padding(D(6));
+                var header = TextOf((++no).ToString("00") + "   " + group.source_text);
+                header.ForeColor = accent;
+                Row(card, header);
+                Row(card, TextOf("置信度  " + (group.confidence == "high"     ? "高"
+                                               : group.confidence == "medium" ? "中"
+                                                                              : "低")));
+                foreach (var warning in group.warnings ?? new string[0])
+                {
+                    var hint = TextOf(warning);
+                    hint.ForeColor = Color.SaddleBrown;
+                    Row(card, hint);
+                }
+                Lines(card, "地上", group.above_results, group.above_result);
+                Lines(card, "地下", group.below_results, group.below_result);
+                if (group.calculations != null && group.calculations.Length > 0)
+                {
+                    var detail =
+                        Input(String.Join("\r\n\r\n", group.calculations).Replace("\r\n", "\n").Replace("\n", "\r\n"));
+                    detail.ReadOnly = true;
+                    detail.Multiline = true;
+                    detail.ScrollBars = ScrollBars.Vertical;
+                    detail.Height = D(84);
+                    detail.Visible = false;
+                    Row(card, Btn("计算依据", delegate { detail.Visible = !detail.Visible; }));
+                    Row(card, detail);
+                }
+                Row(results, card);
+            }
+            results.ResumeLayout();
+            Status("识别 " + no + " 组  ·  " + watch.Elapsed.TotalSeconds.ToString("0.0") + " 秒");
+        }
+        internal static string Format(string original, Settings s)
+        {
+            var m = Regex.Match(original.Trim(), @"^([^/]+)/([^/]+)/([^/]+)/([^/]+)/(1/)?$");
+            if (!m.Success)
+                return original;
+            return (s.show_type_enabled ? m.Groups[1].Value + "/" : "") +
+                   (s.show_material_enabled ? (s.upvc_override_enabled ? "UPVC" : m.Groups[2].Value) + "/" : "") +
+                   m.Groups[3].Value + "/" + m.Groups[4].Value + "/" +
+                   (s.unique_suffix_enabled || m.Groups[5].Success ? "1/" : "");
+        }
+        void Lines(TableLayoutPanel card, string zone, string[] lines, string fallback)
+        {
+            if (lines == null || lines.Length == 0)
+                lines = (fallback ?? "").Split(new[] { '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries);
+            foreach (string code in lines)
+            {
+                var line = Grid(0, 100, 0, 0);
+                string generated = Format(code, opt);
+                var text = Input(generated);
+                var copy = Btn("复制", delegate {
+                    Clipboard.SetText(text.Text.Trim());
+                    Status("已复制当前结果。");
+                });
+                Button fill = null;
+                fill = Btn("填入", delegate {
+                    try
+                    {
+                        if (text.Text.IndexOf("PENDING", StringComparison.OrdinalIgnoreCase) >= 0)
+                            throw new IOException("请先核实并修改待确认长度。");
+                        Label.Fill(owner.Current, docId, text.Text);
+                        fill.Text = "已填入";
+                        Status("已填入并读回，可用 Ctrl+Z 撤销。");
+                    }
+                    catch (Exception ex)
+                    {
+                        fill.Text = "填入";
+                        Status(ex.Message);
+                    }
+                }, true);
+                fillButtons.Add(fill);
+                text.TextChanged += delegate
+                {
+                    fill.Text = "填入";
+                };
+                refresh.Add(delegate {
+                    bool manual = text.Text != generated;
+                    generated = Format(code, opt);
+                    if (!manual)
+                        text.Text = generated;
+                    tips.SetToolTip(text, manual ? "手工修改的内容已保留。" : text.Text);
+                });
+                Row(line, TextOf(zone), text, copy, fill);
+                Row(card, line);
+            }
+        }
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                if (active != null)
+                    active.Dispose();
+                if (lookup != null)
+                    lookup.Dispose();
+                elapsed.Dispose();
+                delay.Dispose();
+                tips.Dispose();
+                preview.Dispose();
+                if (image != null)
+                    image.Dispose();
+            }
+            base.Dispose(disposing);
+        }
     }
-}
-protected override void Dispose(bool disposing)
-{
-    if (disposing)
-    {
-        if (active != null)
-            active.Dispose();
-        if (lookup != null)
-            lookup.Dispose();
-        elapsed.Dispose();
-        delay.Dispose();
-        tips.Dispose();
-        if (image != null)
-            image.Dispose();
-    }
-    base.Dispose(disposing);
-}
-}
 }
