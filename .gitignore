@@ -1,0 +1,13 @@
+/obj/
+/dist/
+/release/
+/local/
+__pycache__/
+*.pyc
+*.spec
+settings.json
+*.pdf
+*.log
+*.key
+*.pfx
+.env

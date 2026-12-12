@@ -1,0 +1,10 @@
+{
+  "high": "0.8",
+  "low": "0.2",
+  "underground": "0.5",
+  "single": "1.2",
+  "smallLimit": "50",
+  "small": "UPVC",
+  "above": "STEEL",
+  "below": "DI"
+}
