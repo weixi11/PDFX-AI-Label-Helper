@@ -54,6 +54,23 @@ class PipeTests(unittest.TestCase):
         self.assertIn("groups",result)
         self.assertEqual(result["groups"][0]["above_results"],["VP(R)/DI/100/3.000/"])
 
+    def test_manual_upvc_never_changes_recognition(self):
+        self.server.prompts = []
+        self.settings.update(model="capture-prompt", upvc_override_enabled=True)
+        first = self.call()["groups"]
+        self.settings["upvc_override_enabled"] = False
+        second = self.call()["groups"]
+        self.assertEqual(first, second)
+        self.assertIn("/DI/", first[0]["above_result"])
+        self.assertEqual(len(self.server.prompts), 2)
+        self.assertEqual(*self.server.prompts)
+
+    def test_unverified_code_kept_for_review(self):
+        self.settings["model"] = "unverified"
+        result = self.call()["groups"][0]
+        self.assertTrue(result["review_required"])
+        self.assertEqual("low", result["confidence"])
+
     def test_floor_scope(self):
         self.settings.update(elevation_table_enabled=True,elevation_table_text="Floor\tHeight\n3/F\t3.1\n2/F\t3.2")
         floors = self.call("floors")["floors"]

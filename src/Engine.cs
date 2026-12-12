@@ -119,6 +119,7 @@ namespace AIAnnotation
     }
     public sealed class Group
     {
+        public bool review_required;
         public string source_text, confidence, above_result, below_result;
         public string[] above_results, below_results, warnings, calculations;
     }

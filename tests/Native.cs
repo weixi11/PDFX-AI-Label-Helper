@@ -63,6 +63,12 @@ namespace AIAnnotation
             Check(Assistant.Format(value, s) == value);
             s.upvc_override_enabled = s.unique_suffix_enabled = true;
             Check(Assistant.Format(value, s) == "VP(R)/UPVC/100/2.000/1/");
+            s.upvc_override_enabled = s.unique_suffix_enabled = false;
+            Check(Assistant.Format(value, s) == value);
+            Check(Assistant.BlockReason(value, false) == null);
+            Check(Assistant.BlockReason(value, true) != null);
+            Check(Assistant.BlockReason("VP(R)/ECI/100/PENDING/", false) != null);
+            Check(Assistant.BlockReason("  ", false) != null);
             Check(HotkeyBinding.ParseOrDefault(s.hotkey).Key == Keys.Q);
             bool foreground = false;
             using (var hot = new HotkeyService(() => true, () => false, () => foreground, false))

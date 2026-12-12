@@ -25,6 +25,12 @@ class Handler(BaseHTTPRequestHandler):
         if body["model"] == "invalid":
             return self.reply({"error":{"message":self.headers["Authorization"]}}, 403)
         image = body["input"][0]["content"][1]["image_url"]
+        if body["model"] == "unverified":
+            group = dict(source_text="unclear", confidence="high", review_required=False,
+                         above_results=["WP(R)/CI/80/8.888/"])
+            return self.reply({"output_text": json.dumps({"groups": [group]})})
+        if body["model"] == "capture-prompt":
+            self.server.prompts.append(body["input"][0]["content"][0]["text"])
         if not image.startswith("data:image/"):
             return self.reply({}, 400)
         segment = dict(system="VP", diameter="100", zone="above", material="DI",

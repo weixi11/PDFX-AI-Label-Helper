@@ -139,7 +139,7 @@ namespace AIAnnotation
         {
             owner = plugin;
             opt = settings;
-            Text = "AI 标注助手   ·   1.0.2";
+            Text = "AI 标注助手   ·   1.0.3";
             MinimumSize = new Size(D(456), D(424));
             Size = new Size(D(510), D(655));
             StartPosition = FormStartPosition.CenterParent;
@@ -188,6 +188,7 @@ namespace AIAnnotation
             type = Option("显示类型", v => opt.show_type_enabled = v);
             material = Option("显示材质", v => opt.show_material_enabled = v);
             upvc = Option("默认 UPVC", v => opt.upvc_override_enabled = v);
+            tips.SetToolTip(upvc, "仅将输出标签的材质替换为 UPVC。取消勾选可还原识别材质，无需重新分析。");
             unique = Option("唯一", v => opt.unique_suffix_enabled = v);
             Row(flags, type, material, upvc, unique);
             Row(root, flags);
@@ -345,7 +346,7 @@ namespace AIAnnotation
             if (!opt.IsExample && !String.IsNullOrWhiteSpace(opt.rule_file))
                 Row(results, TextOf("当前规则    " + Path.GetFileName(opt.rule_file)));
             Row(results, Btn("导入原助手设置和规则", Import));
-            Row(results, TextOf("仅发送框选图片、识别规则和计算上下文至所选接口。"));
+            Row(results, TextOf("仅发送框选图片、识别规则和所选楼层名称至所选接口。"));
             Status(String.IsNullOrWhiteSpace(opt.model) ? "先导入设置，或在「设置」中选择接口和模型。"
                                                         : "准备就绪  ·  " + opt.hotkey);
         }
@@ -587,7 +588,9 @@ namespace AIAnnotation
                 card.Margin = new Padding(0, 0, 0, D(7));
                 card.Padding = new Padding(D(6));
                 var header = TextOf((++no).ToString("00") + "   " + group.source_text);
-                header.ForeColor = accent;
+                bool needsReview = group.review_required || group.confidence == "low" ||
+                                   (group.warnings != null && group.warnings.Length > 0);
+                header.ForeColor = needsReview ? Color.Firebrick : accent;
                 Row(card, header);
                 Row(card, TextOf("置信度  " + (group.confidence == "high"     ? "高"
                                                : group.confidence == "medium" ? "中"
@@ -595,11 +598,18 @@ namespace AIAnnotation
                 foreach (var warning in group.warnings ?? new string[0])
                 {
                     var hint = TextOf(warning);
-                    hint.ForeColor = Color.SaddleBrown;
+                    hint.ForeColor = Color.Firebrick;
                     Row(card, hint);
                 }
-                Lines(card, "地上", group.above_results, group.above_result);
-                Lines(card, "地下", group.below_results, group.below_result);
+                CheckBox reviewed = null;
+                if (needsReview)
+                {
+                    reviewed = new CheckBox { Text = "已核对本组原文、分段及数值", AutoSize = true,
+                                              ForeColor = Color.Firebrick, Margin = new Padding(D(4)) };
+                    Row(card, reviewed);
+                }
+                Lines(card, "地上", group.above_results, group.above_result, reviewed);
+                Lines(card, "地下", group.below_results, group.below_result, reviewed);
                 if (group.calculations != null && group.calculations.Length > 0)
                 {
                     var detail =
@@ -627,7 +637,14 @@ namespace AIAnnotation
                    m.Groups[3].Value + "/" + m.Groups[4].Value + "/" +
                    (s.unique_suffix_enabled || m.Groups[5].Success ? "1/" : "");
         }
-        void Lines(TableLayoutPanel card, string zone, string[] lines, string fallback)
+        internal static string BlockReason(string value, bool unconfirmed)
+        {
+            if (String.IsNullOrWhiteSpace(value) || value.IndexOf("PENDING", StringComparison.OrdinalIgnoreCase) >= 0)
+                return "请先核实并修改待确认长度。";
+            if (unconfirmed) return "本组需要人工核对，请检查原文及分段后勾选确认。";
+            return null;
+        }
+        void Lines(TableLayoutPanel card, string zone, string[] lines, string fallback, CheckBox reviewed)
         {
             if (lines == null || lines.Length == 0)
                 lines = (fallback ?? "").Split(new[] { '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries);
@@ -636,7 +653,16 @@ namespace AIAnnotation
                 var line = Grid(0, 100, 0, 0);
                 string generated = Format(code, opt);
                 var text = Input(generated);
+                if (reviewed != null) text.BackColor = Color.MistyRose;
+                Func<bool> ready = delegate {
+                    string error = BlockReason(text.Text, reviewed != null && !reviewed.Checked);
+                    if (error == null) return true;
+                    Status(error);
+                    text.Focus();
+                    return false;
+                };
                 var copy = Btn("复制", delegate {
+                    if (!ready()) return;
                     Clipboard.SetText(text.Text.Trim());
                     Status("已复制当前结果。");
                 });
@@ -644,8 +670,7 @@ namespace AIAnnotation
                 fill = Btn("填入", delegate {
                     try
                     {
-                        if (text.Text.IndexOf("PENDING", StringComparison.OrdinalIgnoreCase) >= 0)
-                            throw new IOException("请先核实并修改待确认长度。");
+                        if (!ready()) return;
                         Label.Fill(owner.Current, docId, text.Text);
                         fill.Text = "已填入";
                         Status("已填入并读回，可用 Ctrl+Z 撤销。");
@@ -657,8 +682,13 @@ namespace AIAnnotation
                     }
                 }, true);
                 fillButtons.Add(fill);
+                if (reviewed != null)
+                    reviewed.CheckedChanged += delegate {
+                        text.BackColor = BlockReason(text.Text, !reviewed.Checked) == null ? Color.White : Color.MistyRose;
+                    };
                 text.TextChanged += delegate
                 {
+                    if (reviewed != null) reviewed.Checked = false;
                     fill.Text = "填入";
                 };
                 refresh.Add(delegate {

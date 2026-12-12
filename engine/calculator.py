@@ -12,7 +12,7 @@ from .models import AnalysisGroup, AnalysisResult
 CODE_RE = re.compile(r"^(?P<system>[^/]+)/(?P<material>[^/]+)/(?P<diameter>[^/]+)/(?P<length>[^/]+)/$")
 POINT_RE = re.compile(
     r"(?i)(?:(?P<floor>B?\d+\s*/?\s*F|[A-Z]{1,5}/F)\s+)?"
-    r"(?<![A-Z])(?P<point>[FT]\s*/\s*[AB]|[HL]\s*/\s*L|U\s*/\s*G)(?![A-Z])"
+    r"(?<![A-Z])(?P<point>[FT]\s*/\s*[AB]|[HML]\s*/\s*L|U\s*/\s*G)(?![A-Z])"
 )
 DIAMETER_RE = re.compile(r"[Øø⌀Φφ]\s*(\d+(?:\.\d+)?)")
 MATERIAL_RE = re.compile(
@@ -32,7 +32,11 @@ def _source_material(source: str, zone: str) -> str:
     # Keep materials on their own side of an explicit material transition.
     parts = re.split(r"(?i)\bCHANGE\s+TO\b", source)
     if len(parts) == 2:
-        source = parts[1] if zone == "below" else parts[0]
+        underground = [i for i, part in enumerate(parts) if re.search(r"(?i)\bU\s*/\s*G\b", part)]
+        if len(underground) != 1:
+            return ""
+        index = underground[0]
+        source = parts[index if zone == "below" else 1 - index]
     elif len(parts) > 2:
         return ""
     materials = {_normalize_material(match.group()) for match in MATERIAL_RE.finditer(source)}
@@ -58,6 +62,81 @@ def _endpoint(point: str, floor: str = "") -> dict:
 def _points(source: str) -> list[dict]:
     return [_endpoint(re.sub(r"\s+", "", m["point"]).upper(), m["floor"] or "")
             for m in POINT_RE.finditer(source)]
+
+
+def _system(segment: dict, source: str) -> str:
+    system = re.sub(r"[\s.]", "", str(segment.get("system", ""))).upper()
+    system = re.sub(r"(?:-UG|\(R\))+$", "", system)
+    # A suffix on the main vent and a separate vent branch have different meanings.
+    if rules.vp_rwp_system and system in {"VP", "VP(RWP)"}:
+        note = source.upper().replace(".", "")
+        if (re.search(r"(?<![A-Z])V\s*P(?![A-Z])", note)
+                and re.search(r"[(（]\s*R\s*W\s*P\s*[)）]", note)
+                and not re.search(r"\bUP\s+AS\b", note)):
+            system = rules.vp_rwp_system
+    return system + "(R)"
+
+
+def _validate_routes(source: str, segments: list[dict], metrics: ScopeMetrics | None) -> str:
+    """Cross-check the note against the proposed routes before accepting any lengths."""
+    points = _points(source)
+    markers = [_point(p) for p in points]
+    routes = [(_point(s["start"]), _point(s["end"])) for s in segments]
+    if "M/L" in markers or any("M/L" in pair for pair in routes):
+        return "M/L 未定义高度，不能自动计算。"
+    for marker in ("F/A", "F/B", "T/A", "T/B"):
+        if marker in markers and not any(marker in pair for pair in routes):
+            return f"分段未保留原文的 {marker} 端点。"
+    if metrics:
+        for endpoint in points + [s[key] for s in segments for key in ("start", "end")]:
+            floor = endpoint.get("floor", "")
+            if floor and metrics.row_for_floor(floor) is None:
+                return f"锚点 {floor} 不在所选范围内。"
+        for p in points:
+            if p["floor"] and _point(p) in {"H/L", "L/L"} and not any(
+                _point(s[k]) == _point(p) and normalize_floor_name(s[k].get("floor", "")) ==
+                normalize_floor_name(p["floor"]) for s in segments for k in ("start", "end")
+            ):
+                return "分段未保留原文的楼层锚点。"
+    if re.search(r"\b(?:ENLARGE|REDUCE)\b", source, re.I):
+        diameters = [positive_decimal(d) for d in DIAMETER_RE.findall(source)]
+        reported = [positive_decimal(s.get("diameter", "")) for s in segments]
+        if len(diameters) < 2 or reported != diameters:
+            return "变径管的管径数量或顺序不符，请核对是否漏段。"
+        if len(routes) == 2 and len(markers) == 2 and (
+            set(routes[0]) != {markers[0], "H/L"} or set(routes[1]) != {"H/L", markers[1]}
+        ):
+            return "变径管的分段端点与原文不符。"
+    if "U/G" in markers:
+        above = [set(pair) for s, pair in zip(segments, routes) if s.get("zone") == "above"]
+        below = [set(pair) for s, pair in zip(segments, routes) if s.get("zone") == "below"]
+        if not below:
+            return "原文有 U/G，缺少地下段。"
+        if "H/L" in markers or "F/A" in markers or "T/A" in markers:
+            if {"L/L", "U/G"} not in below or not any(
+                {"L/L", m} in above for m in markers if m in {"H/L", "F/A", "T/A"}
+            ):
+                return "通往 U/G 的地上、地下分段不完整，请核对 L/L 分界。"
+    if "H/L" in markers and "U/G" not in markers and not any("H/L" in pair for pair in routes):
+        return "分段遗漏 H/L 端点。"
+    if "L/L" in markers and not any("L/L" in pair for pair in routes):
+        return "分段遗漏 L/L 端点。"
+    if re.search(r"\bUP\s+AS\s+V\.?\s*P\b", source, re.I) and (
+        len(segments) < 2 or not any(_system(s, source) == "VP(R)" for s in segments)
+    ):
+        return "原文包含 UP AS VP，未识别到独立通气管段。"
+    return ""
+
+
+def _single_is_explicit(source: str, marker: str) -> bool:
+    # Remove a floor range only. A dangling connector or illegible second
+    # endpoint must never be treated as a deliberate single-end note.
+    note = re.sub(r"[(（]\s*\d+\s*/?F\s*[-–~]\s*\d+\s*/?F\s*[)）]", "", source, flags=re.I)
+    if [_point(p) for p in _points(note)] != [marker]:
+        return False
+    if re.search(r"(?i)\b(?:TO|ENLARGE|REDUCE|CHANGE|UP\s+AS)\b|[?？&…]", note):
+        return False
+    return re.sub(r"\s+", "", note).upper().rstrip(".,;，。；").endswith(marker)
 
 
 def _segment(system: str, diameter: str, start: dict, end: dict, zone: str = "above") -> dict:
@@ -214,14 +293,19 @@ def calculate_analysis(
         above, below = [], []
         unresolved = False
         if not segments:
-            warnings.append("待确认：未取得可独立计算的管段端点，保留模型结果。")
-            groups.append(replace(group, warnings=warnings, confidence="low"))
+            warnings.append("待确认：没有可核算的管段，模型原始结果未经校验。")
+            groups.append(replace(group, warnings=warnings, confidence="low", review_required=True))
             continue
+        source = group.source_text.strip()
+        issue = _validate_routes(source, segments, metrics)
+        missing_source = not source and bool(result.raw_text)
+        if missing_source:
+            warnings.append("待确认：缺少对应原文，无法核对分段。")
+        if issue:
+            warnings.append("待确认：" + issue)
+        review = bool(issue or warnings or group.confidence == "low")
         for segment in segments:
-            system = re.sub(r"[\s.]", "", str(segment.get("system", ""))).upper()
-            system = re.sub(r"-UG$", "", system)
-            if not system.endswith("(R)"):
-                system += "(R)"
+            system = _system(segment, source)
             diameter = str(segment.get("diameter", "")).strip()
             zone = segment.get("zone", "")
             title = f"{system} / {diameter}"
@@ -232,6 +316,12 @@ def calculate_analysis(
                     raise ValueError("未确定地上或地下")
                 if scope_error:
                     raise ValueError(scope_error)
+                if issue:
+                    raise ValueError(issue)
+                a, b = _point(segment["start"]), _point(segment["end"])
+                if (a or b) in {"F/A", "T/A"} and not (a and b):
+                    if missing_source or group.warnings or len(segments) != 1 or (source and not _single_is_explicit(source, a or b)):
+                        raise ValueError("无法确认是否只有单端，未套用默认长度")
                 value, formula = _length(segment, height, metrics)
                 length = format_length(value)
                 start, end = segment["start"], segment["end"]
@@ -241,14 +331,24 @@ def calculate_analysis(
                 calculations.append(f"{title}：{route}\n{formula}")
             except ValueError as exc:
                 unresolved = True
-                warnings.append(f"待确认：{title}，{exc}。")
+                if not issue or str(exc) != issue:
+                    warnings.append(f"待确认：{title}，{exc}。")
                 length = "PENDING"
                 calculations.append(f"{title}：待确认，{exc}")
             if positive_decimal(diameter) is None or not re.fullmatch(r"[A-Z][A-Z0-9-]*\(R\)", system):
                 continue
-            material = _normalize_material(str(segment.get("material", ""))) or _source_material(group.source_text, zone)
+            reported = _normalize_material(str(segment.get("material", "")))
+            explicit = _source_material(source, zone)
+            if explicit and reported and explicit != reported:
+                warnings.append(f"待确认：{title} 原文材质 {explicit} 与识别值 {reported} 不同，计算采用 {explicit}。")
+                review = True
+            if segment.get("material") and not reported:
+                warnings.append(f"待确认：{title} 材质无法识别，请检查原文。")
+                review = True
+            material = explicit or reported
             if not material:
                 material = rules.small if positive_decimal(diameter) <= rules.smallLimit else getattr(rules, zone)
+            calculations.append(f"{title}：{'明确材质' if explicit or reported else '默认材质'} {material}（输出覆盖前）")
             target = below if zone == "below" else above
             code = f"{system}{'-UG' if zone == 'below' else ''}/{material}/{diameter}/{length}/"
             target.append(code)
@@ -258,6 +358,7 @@ def calculate_analysis(
             group, above_results=above, below_results=below,
             above_result="\n".join(above), below_result="\n".join(below),
             warnings=list(dict.fromkeys(warnings)), calculations=calculations,
-            confidence="low" if unresolved else group.confidence,
+            confidence="low" if unresolved or review else group.confidence,
+            review_required=unresolved or review,
         ))
     return AnalysisResult(groups=groups, raw_text=result.raw_text)

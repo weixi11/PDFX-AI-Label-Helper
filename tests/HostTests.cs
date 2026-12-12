@@ -273,6 +273,28 @@ namespace AIAnnotation
                            "card fill");
                     doc.OperationHistory.Undo(1, 0);
                     Assert(item.Data.Contents == old, "card undo");
+                    panel.DrawGroups(new[] { new Group {
+                        source_text = "Ø100 WP F/A ENLARGE Ø150 T/B", review_required = true, confidence = "low",
+                        above_results = new[] { "WP(R)/DI/100/PENDING/" },
+                        warnings = new[] { "待确认：变径管的管径数量或顺序不符，请核对是否漏段。" }
+                    } });
+                    Snapshot(panel,"review");
+                    fill = FindFill(panel);
+                    fill.PerformClick();
+                    Assert(item.Data.Contents == old, "pending fill blocked");
+                    var line = fill.Parent;
+                    var review = (CheckBox)line.Parent.Controls[3];
+                    var code = (TextBox)line.Controls[1];
+                    review.Checked = true;
+                    fill.PerformClick();
+                    Assert(item.Data.Contents == old, "pending still blocked after confirmation");
+                    code.Text = "WP(R)/DI/100/1.000/";
+                    fill.PerformClick();
+                    Assert(!review.Checked && item.Data.Contents == old, "edited result requires review");
+                    review.Checked = true;
+                    fill.PerformClick();
+                    Assert(item.Data.Contents == Label.Merge(old,code.Text), "reviewed edit filled");
+                    doc.OperationHistory.Undo(1, 0);
                     BeginPick();
                     Assert(IsPicking && !preview.Visible, "preview hidden during picking");
                     Pause();

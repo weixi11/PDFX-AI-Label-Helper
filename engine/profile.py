@@ -11,6 +11,10 @@ rules = SimpleNamespace()
 def load(path: Path):
     data = json.loads(path.read_text(encoding="utf-8-sig"))
     try:
+        suffix = data.get("vpRwpSystem", "")
+        if not isinstance(suffix, str) or (suffix and not re.fullmatch(r"[A-Z][A-Z0-9-]{0,23}", suffix)):
+            raise ValueError
+        rules.vp_rwp_system = suffix
         for key in ("high", "low", "underground", "single", "smallLimit"):
             number = Decimal(str(data[key]))
             if not number.is_finite() or number <= 0:

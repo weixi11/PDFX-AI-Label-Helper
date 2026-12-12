@@ -38,6 +38,8 @@ class AnalysisGroup:
     below_results: list[str] = field(default_factory=list)
     segments: list[dict] = field(default_factory=list)
     calculations: list[str] = field(default_factory=list)
+    # Set only by local validation. Never trust a value supplied by the model.
+    review_required: bool = False
 
 
 @dataclass(slots=True)

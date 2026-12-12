@@ -55,8 +55,7 @@ def dispatch(req, progress):
         raise ValueError("规则文件为空。")
     progress("正在加载选区")
     with Image.open(BytesIO(base64.b64decode(req["image"], validate=True))) as image:
-        raw = llm_client.LLMClient(opt, progress=progress).analyze(
-            image, rule, h, table_text, False, start, end, total)
+        raw = llm_client.LLMClient(opt, progress=progress).analyze(image, rule, scope)
     progress("正在计算长度和材质")
     result = calculate_analysis(raw,h,table_text,start,end,total)
     return {"groups":[asdict(g) for g in result.groups]}

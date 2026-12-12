@@ -9,7 +9,7 @@ namespace AIAnnotation
     internal sealed class Preferences : View
     {
         const string Go = "https://opencode.ai/inference/go/openai/v1";
-        internal const string VersionTag = "v1.0.2";
+        internal const string VersionTag = "v1.0.3";
         readonly Plugin plugin;
         readonly ComboBox provider, model;
         readonly TextBox endpoint, key, rule, shortcut, notes;
@@ -87,7 +87,7 @@ namespace AIAnnotation
             Row(api, TextOf("框选快捷键"), shortcut);
             Row(api, TextOf("本机规则"), Btn("导入旧助手设置和规则", Import),
                 Btn("打开规则目录", delegate { plugin.panel.OpenDir("rules"); }));
-            Row(api, TextOf("仅向所选接口发送选区、规则和计算上下文。密钥保存在本机。"));
+            Row(api, TextOf("仅向所选接口发送选区、规则和所选楼层名称。密钥保存在本机。"));
             Row(api, TextOf("计算参数见 calculation.json，重新分析时自动读取最新规则。"));
             var floors = Tab(tabs, "楼层表");
             floors.AutoSize = false;

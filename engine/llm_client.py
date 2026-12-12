@@ -8,7 +8,7 @@ from typing import Callable
 import httpx
 from PIL import Image
 
-from .elevation_table import parse_elevation_table
+from .elevation_table import ScopeMetrics
 from .diagnostics import event, failure, register_secret, safe_endpoint
 from .image_utils import image_to_data_url
 from .models import AppSettings
@@ -41,8 +41,8 @@ Return strict JSON only, with this shape:
     {
       "source_text": "...",
       "confidence": "high|medium|low",
-      "warnings": ["..."],
-      "above_results": ["..."],
+      "warnings": [],
+      "above_results": [],
       "below_results": [],
       "segments": [
         {"system":"WP(R)", "diameter":"100", "zone":"above", "material":"",
@@ -54,10 +54,11 @@ Return strict JSON only, with this shape:
 }
 Include one entry in "segments" per independent route.
     zone must be "above" or "below"; diameter is numeric text without the diameter symbol.
-    Allowed points: A, B, F/A, T/A, F/B, T/B, H/L, L/L, U/G.
+    Supported points: A, B, F/A, T/A, F/B, T/B, H/L, L/L, U/G. Retain unsupported points for review.
     Preserve boundary markers T/A, T/B, F/A, F/B instead of replacing them with A or B.
     Only use explicit floor anchors from the note; do not invent floors from bracketed ranges.
-    Leave calculated result arrays empty. No markdown.
+    Preserve separate repeated notes. Never introduce or silently discard a diameter, zone or branch.
+    Mark M/L as unsupported, retain it and warn. Leave calculated result arrays empty. No markdown.
 """
 
 
@@ -96,12 +97,7 @@ class LLMClient:
         self,
         image: Image.Image,
         rule_text: str,
-        floor_height: str,
-        elevation_table_text: str = "",
-        upvc_override_enabled: bool = False,
-        scope_start_floor: str = "",
-        scope_end_floor: str = "",
-        scope_total_override: str = "",
+        scope: ScopeMetrics | None = None,
     ):
         base_url = effective_base_url(self._settings)
         if not base_url.strip():
@@ -121,19 +117,10 @@ class LLMClient:
               original_size=list(image.size), max_side=2048,
               encoded_chars=len(image_url))
         started = perf_counter()
-        user_prompt = build_user_prompt(
-            rule_text,
-            floor_height,
-            elevation_table_text,
-            upvc_override_enabled,
-            scope_start_floor,
-            scope_end_floor,
-            scope_total_override,
-        )
+        user_prompt = build_user_prompt(rule_text, scope)
         event("prompt_prepared", elapsed_s=round(perf_counter() - started, 3),
               rule_chars=len(rule_text), prompt_chars=len(user_prompt),
-              system_chars=len(SYSTEM_PROMPT), floor_height=floor_height,
-              scope_start=scope_start_floor, scope_end=scope_end_floor)
+              system_chars=len(SYSTEM_PROMPT), scope_rows=len(scope.rows) if scope else 0)
 
         last_error: Exception | None = None
         for attempt in range(2):
@@ -336,79 +323,23 @@ def _provider_error_hint(
     return ""
 
 
-def build_user_prompt(
-    rule_text: str,
-    floor_height: str,
-    elevation_table_text: str,
-    upvc_override_enabled: bool = False,
-    scope_start_floor: str = "",
-    scope_end_floor: str = "",
-    scope_total_override: str = "",
-) -> str:
-    return (
-        f"Floor height input: {floor_height.strip() or '(blank)'}\n\n"
-        f"Default material override: {'Force UPVC for all recognized outputs.' if upvc_override_enabled else 'Use normal material rules.'}\n\n"
-        f"Current drawing floor scope:\n{build_scope_context(scope_start_floor, scope_end_floor)}\n\n"
-        f"Boundary binding:\n{build_boundary_binding(scope_start_floor, scope_end_floor)}\n\n"
-        f"Elevation table rows:\n{build_analysis_context(elevation_table_text)}\n\n"
-        f"Manual scope total override: {scope_total_override.strip() or '(none)'}\n"
-        "Floor height input is for same-floor routes only; it is never a scope total override.\n\n"
-        f"Precomputed scope metrics:\n{build_scope_metrics_context(elevation_table_text, scope_start_floor, scope_end_floor, scope_total_override)}\n\n"
-        f"Rule text:\n{rule_text.strip()}\n\n"
-        "Analyze the screenshot and return strict JSON."
-    )
-
-
-def build_analysis_context(elevation_table_text: str) -> str:
-    return parse_elevation_table(elevation_table_text).to_prompt_text()
-
-
-def build_scope_metrics_context(
-    elevation_table_text: str,
-    scope_start_floor: str,
-    scope_end_floor: str,
-    scope_total_override: str = "",
-) -> str:
-    table = parse_elevation_table(elevation_table_text)
-    metrics = table.build_scope_metrics(scope_start_floor, scope_end_floor, scope_total_override)
-    if metrics is None:
-        return "No valid selected scope metrics are available."
-    return metrics.to_prompt_text()
-
-
-def build_scope_context(scope_start_floor: str, scope_end_floor: str) -> str:
-    start = scope_start_floor.strip()
-    end = scope_end_floor.strip()
-    if not _has_selected_scope(start, end):
-        return (
-            "scope_start_floor = (not selected)\n"
-            "scope_end_floor = (not selected)\n"
-            "No selected floor scope; calculate as current/same floor unless the route is explicitly underground.\n"
-            "Do not infer scope from OCR text when no scope is selected, including bracketed ranges."
+def build_user_prompt(rule_text: str, scope: ScopeMetrics | None = None) -> str:
+    """Only the selected floor labels affect recognition. Numeric inputs stay local."""
+    if scope:
+        labels = ", ".join(row.floor_label for row in scope.rows)
+        context = (
+            f"Selected floors from top to bottom: {labels}. "
+            f"F/A and T/A bind to {scope.scope_end_floor} A. "
+            f"F/B and T/B bind to {scope.scope_start_floor} B. "
+            "Preserve these literal markers and any explicit floor anchors."
         )
+    else:
+        context = "Single floor. No selected floor range."
     return (
-        f"scope_start_floor = {start}\n"
-        f"scope_end_floor = {end}\n"
-        "The screenshot belongs to the selected floor scope only.\n"
-        "Do not reinterpret the floor scope from OCR text if the user already selected it."
+        f"{context} Never infer a scope from text in the image.\n"
+        f"Project rules:\n{rule_text.strip()}\n"
+        "Extract segments only. Do not calculate lengths, codes or default materials. Return JSON."
     )
-
-
-def build_boundary_binding(scope_start_floor: str, scope_end_floor: str) -> str:
-    start = scope_start_floor.strip()
-    end = scope_end_floor.strip()
-    if not _has_selected_scope(start, end):
-        return (
-            "No selected floor scope is active.\n"
-            "Use same-floor binding: T/A means current-floor A and T/B means current-floor B.\n"
-            "Use same-floor binding: F/A means current-floor A and F/B means current-floor B.\n"
-        )
-    return (f"T/A means top boundary A of the selected scope = {end} A\n"
-            f"T/B means bottom boundary B of the selected scope = {start} B\n"
-            "Treat explicit floor references as anchors within this scope.")
-
-def _has_selected_scope(scope_start_floor: str, scope_end_floor: str) -> bool:
-    return bool(scope_start_floor.strip() and scope_end_floor.strip())
 
 
 def _extract_responses_text(data: object) -> str:

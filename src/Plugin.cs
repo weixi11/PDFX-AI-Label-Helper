@@ -104,7 +104,7 @@ namespace AIAnnotation
         public uint version
         {
             get {
-                return (1U << 16) | 2U;
+                return (1U << 16) | 3U;
             }
         }
         public void ImportAdditionalData(IAFS_Name a, IAFS_Name b) {}
@@ -131,7 +131,7 @@ namespace AIAnnotation
             timer = new Timer { Interval = 300 };
             timer.Tick += Tick;
             timer.Start();
-            Log("Version 1.0.2 Init OK");
+            Log("Version 1.0.3 Init OK");
         }
         internal IPXV_Document Current
         {
