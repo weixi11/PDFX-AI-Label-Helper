@@ -1,0 +1,11 @@
+{
+  "high": "1.0",
+  "low": "0.3",
+  "underground": "0.6",
+  "single": "1",
+  "smallLimit": "40",
+  "small": "UPVC",
+  "above": "ECI",
+  "below": "CI",
+  "vpRwpSystem": "VP-RWP"
+}
