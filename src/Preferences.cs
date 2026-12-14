@@ -9,9 +9,13 @@ namespace AIAnnotation
     internal sealed class Preferences : View
     {
         const string Go = "https://opencode.ai/inference/go/openai/v1";
-        internal const string VersionTag = "v1.0.4";
+        internal const string VersionTag = "v1.0.5";
+        static readonly string[] EffortLabels = {
+            "关闭思考（极速）", "低（较快）", "中", "高（深度思考）", "模型默认（不传）"
+        };
+        static readonly string[] EffortValues = { "none", "low", "medium", "high", "" };
         readonly Plugin plugin;
-        readonly ComboBox provider, model;
+        readonly ComboBox provider, model, effort;
         readonly TextBox endpoint, key, rule, shortcut, notes;
         readonly FloorGrid table;
         readonly TabControl tabs;
@@ -62,6 +66,10 @@ namespace AIAnnotation
             model.Text = Value.model;
             models = Btn("获取模型列表", GetModels);
             Row(api, TextOf("模型"), model, models);
+            effort = ListBoxOf(false);
+            effort.Items.AddRange(EffortLabels);
+            effort.SelectedIndex = EffortIndex(Value.reasoning_effort);
+            Row(api, TextOf("思考强度"), effort);
             provider.SelectedIndexChanged += delegate
             {
                 if (provider.SelectedIndex == 1)
@@ -74,6 +82,7 @@ namespace AIAnnotation
                 key.Clear();
                 model.Items.Clear();
                 model.Text = provider.SelectedIndex == 1 ? "deepseek-v4.1-flash" : "";
+                effort.SelectedIndex = EffortIndex(provider.SelectedIndex == 1 ? "none" : "");
                 importKey.Enabled = provider.SelectedIndex == 1;
             };
             importKey.Enabled = provider.SelectedIndex == 1;
@@ -148,6 +157,18 @@ namespace AIAnnotation
             }
             return base.ProcessCmdKey(ref msg, keyData);
         }
+        static int EffortIndex(string value)
+        {
+            string normalized = Settings.NormalizeReasoningEffort(value ?? "", "");
+            for (int i = 0; i < EffortValues.Length; i++)
+                if (EffortValues[i] == normalized)
+                    return i;
+            return EffortValues.Length - 1;
+        }
+        static string EffortValue(int index)
+        {
+            return index >= 0 && index < EffortValues.Length ? EffortValues[index] : "";
+        }
         void Import()
         {
             using (var d = Settings.ImportPicker())
@@ -158,6 +179,7 @@ namespace AIAnnotation
                 provider.SelectedIndex = Value.provider == "opencode_go" ? 1 : 0;
                 endpoint.Text = Value.base_url;
                 model.Text = Value.model;
+                effort.SelectedIndex = EffortIndex(Value.reasoning_effort);
                 key.Text = Value.api_key;
                 rule.Text = Value.rule_file;
                 table.LoadTable(Value.elevation_table_text);
@@ -176,6 +198,7 @@ namespace AIAnnotation
                                          (uri.Scheme != "http" && uri.Scheme != "https") || uri.UserInfo != ""))
                 throw new IOException("请检查接口地址。");
             Value.model = model.Text.Trim();
+            Value.reasoning_effort = EffortValue(effort.SelectedIndex);
             Value.api_key = key.Text.Trim();
             Value.rule_file = rule.Text.Trim();
             Value.hotkey = shortcut.Text.Trim();

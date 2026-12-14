@@ -12,7 +12,7 @@ namespace AIAnnotation
     public sealed class Settings
     {
         public string provider = "custom", base_url = "", model = "", api_key = "", rule_file = "rules/example.md",
-                      hotkey = "Ctrl+Alt+Q";
+                      hotkey = "Ctrl+Alt+Q", reasoning_effort;
         public string elevation_table_text = "", scope_start_floor = "", scope_end_floor = "", height = "3",
                       total = "";
         public bool elevation_table_enabled, upvc_override_enabled = true, show_type_enabled = true,
@@ -26,11 +26,25 @@ namespace AIAnnotation
                 return Path.Combine(Plugin.Data, "settings.json");
             }
         }
+        internal static string NormalizeReasoningEffort(string value, string provider)
+        {
+            if (value == null)
+                return provider == "opencode_go" ? "none" : "";
+            string v = value.Trim().ToLowerInvariant();
+            if (v == "none" || v == "minimal" || v == "low" || v == "medium" || v == "high")
+                return v;
+            return "";
+        }
+        internal void Normalize()
+        {
+            reasoning_effort = NormalizeReasoningEffort(reasoning_effort, provider);
+        }
         internal static Settings Read(string path)
         {
             var s = Json.New().Deserialize<Settings>(File.ReadAllText(path, Encoding.UTF8));
             if (s == null)
                 throw new InvalidDataException("设置为空");
+            s.Normalize();
             return s;
         }
         internal bool IsExample
@@ -59,6 +73,7 @@ namespace AIAnnotation
                     File.Copy(Path.Combine(Plugin.Bin, "AIAnnotation", "rules", name), dest);
             }
             var settings = File.Exists(PathName) ? Read(PathName) : new Settings();
+            settings.Normalize();
             settings.UseProjectRules();
             return settings;
         }

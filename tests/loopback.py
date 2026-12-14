@@ -31,6 +31,16 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply({"output_text": json.dumps({"groups": [group]})})
         if body["model"] == "capture-prompt":
             self.server.prompts.append(body["input"][0]["content"][0]["text"])
+        if body["model"] == "capture-reasoning":
+            self.server.reasoning_requests.append(body.get("reasoning"))
+        if body["model"] == "reject-none-reasoning":
+            self.server.reasoning_requests.append(body.get("reasoning"))
+            if isinstance(body.get("reasoning"), dict) and body["reasoning"].get("effort") == "none":
+                return self.reply({"error": {"message": "Unsupported reasoning effort: none"}}, 400)
+        if body["model"] == "reject-all-reasoning":
+            self.server.reasoning_requests.append(body.get("reasoning"))
+            if "reasoning" in body:
+                return self.reply({"error": {"message": "Unsupported parameter: reasoning"}}, 400)
         if not image.startswith("data:image/"):
             return self.reply({}, 400)
         segment = dict(system="VP", diameter="100", zone="above", material="DI",

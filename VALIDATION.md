@@ -1,3 +1,14 @@
+# v1.0.5 验证记录
+
+优化 OpenCode Go 等推理模型的识别耗时。此前 `deepseek-v4.1-flash` 未传 `reasoning.effort`，单次识别默认产生 2,500–5,500 个隐藏推理 token（占总输出 82%–94%），耗时 33–60 秒。
+
+修改：`engine/models.py`、`engine/llm_client.py` 新增 `reasoning_effort` 字段，请求 `/responses` 时透传 `reasoning: {"effort": ...}` 并在诊断日志记录档位；遇到 HTTP 400 且提示不支持 `reasoning`/`effort` 时自动依次降级（`none` → `low` → 省略参数）。`src/Engine.cs` 新增 `NormalizeReasoningEffort`（OpenCode Go 旧配置缺失该字段时默认 `none`，自定义接口默认不传，显式保存空值保持不传）；`src/Preferences.cs` 在「设置 → 识别与接口」新增「思考强度」下拉框。版本号同步至 `1.0.5`。
+
+构建与测试：原生检查 79 项通过（新增 7 项思考强度归一化与旧配置读回检查）；重建打包引擎 `dist/AIAnnotation/Engine/worker.exe`，引擎与路由单元测试 19 项通过（新增 `reasoning` 透传、省略与 400 自动降级回退用例）；生成正式包 `release/AIAnnotation-v1.0.5-x64.zip`（16,405,251 字节，SHA-256 `d3d369dc9ca40829b30e499a534f8017e53ee2edb7f60cbe52967fb94790c775`）与 `.sha256`，`tests/InstallTests.ps1` 安装、备份回滚、隔离与篡改拦截全部通过。联网使用合成图和公开示例规则对比 OpenCode Go `deepseek-v4.1-flash`：`none` 耗时 3.91–5.28 秒（`reasoning_tokens = 0`，带明确分组/材质规则时 6 组全对），`low` 22.49 秒，默认不传 61.60 秒。
+
+未覆盖：真实图纸及本机规则在 `none` 档位下的复杂变径/跨层准确率、未在正式宿主界面中点开新设置的视觉布局与在线更新全流程（待用户通过「检查更新」升级后实测）。
+
+
 # v1.0.4 验证记录
 
 修复分割视图（视图 → 分割）下框选识别失效。与取字连续圈注 1.8.16 的同类问题同一根因：页面工具是文档级的，分割视图两个窗格的焦点、滚动、布局事件都会进同一个 OnProcessViewEvent；旧逻辑在手势进行中收到另一个窗格的事件（实测 UIX `e_Notify`，0x1952）就取消手势，左键按下取得捕获后编辑器立刻发出的捕获丢失（WM_CAPTURECHANGED / e_MouseCaptureLost）也被当成中断，UP 到达时 pressed 已为 False，框选无效。

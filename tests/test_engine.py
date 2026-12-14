@@ -65,6 +65,33 @@ class PipeTests(unittest.TestCase):
         self.assertEqual(len(self.server.prompts), 2)
         self.assertEqual(*self.server.prompts)
 
+    def test_reasoning_effort_sent_and_omitted(self):
+        self.server.reasoning_requests = []
+        self.settings["model"] = "capture-reasoning"
+        for value in ("none", "low", "", "invalid"):
+            self.settings["reasoning_effort"] = value
+            self.assertIn("groups", self.call())
+        self.assertEqual(
+            self.server.reasoning_requests,
+            [{"effort": "none"}, {"effort": "low"}, None, None],
+        )
+
+    def test_reasoning_effort_fallback(self):
+        self.server.reasoning_requests = []
+        self.settings.update(model="reject-none-reasoning", reasoning_effort="none")
+        self.assertIn("groups", self.call())
+        self.assertEqual(
+            self.server.reasoning_requests,
+            [{"effort": "none"}, {"effort": "low"}],
+        )
+        self.server.reasoning_requests = []
+        self.settings.update(model="reject-all-reasoning", reasoning_effort="none")
+        self.assertIn("groups", self.call())
+        self.assertEqual(
+            self.server.reasoning_requests,
+            [{"effort": "none"}, {"effort": "low"}, None],
+        )
+
     def test_unverified_code_kept_for_review(self):
         self.settings["model"] = "unverified"
         result = self.call()["groups"][0]

@@ -110,6 +110,17 @@ namespace AIAnnotation
             var imported = Settings.Import(Settings.PathName);
             Check(imported.imported && File.ReadAllText(Path.Combine(dir, imported.rule_file)) == "test");
             Check(Settings.Read(Settings.PathName).rule_file == "test.md");
+            Check(Settings.NormalizeReasoningEffort(null, "opencode_go") == "none");
+            Check(Settings.NormalizeReasoningEffort(null, "custom") == "");
+            Check(Settings.NormalizeReasoningEffort("", "opencode_go") == "");
+            Check(Settings.NormalizeReasoningEffort("LOW", "custom") == "low");
+            Check(Settings.NormalizeReasoningEffort("bad", "opencode_go") == "");
+            var legacyGo = Path.Combine(dir, "legacy-go.json");
+            File.WriteAllText(legacyGo, "{\"provider\":\"opencode_go\",\"model\":\"deepseek-v4.1-flash\"}");
+            Check(Settings.Read(legacyGo).reasoning_effort == "none");
+            var explicitDefaultGo = Path.Combine(dir, "default-go.json");
+            File.WriteAllText(explicitDefaultGo, "{\"provider\":\"opencode_go\",\"reasoning_effort\":\"\"}");
+            Check(Settings.Read(explicitDefaultGo).reasoning_effort == "");
             var project = new Settings();
             project.UseProjectRules();
             Check(project.IsExample);

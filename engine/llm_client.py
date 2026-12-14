@@ -30,6 +30,19 @@ DEFAULT_LLM_TIMEOUT_SECONDS = 180.0
 CONNECT_TIMEOUT_SECONDS = 10.0
 CONNECT_ATTEMPTS = 3
 MODEL_LIST_TIMEOUT_SECONDS = 20.0
+VALID_REASONING_EFFORTS = frozenset({"none", "minimal", "low", "medium", "high"})
+
+
+def normalize_reasoning_effort(value: str | None) -> str:
+    text = (value or "").strip().lower()
+    return text if text in VALID_REASONING_EFFORTS else ""
+
+
+def _is_reasoning_param_error(status_code: int, detail: str) -> bool:
+    if status_code != 400:
+        return False
+    lowered = detail.lower()
+    return any(token in lowered for token in ("reasoning", "effort", "thinking"))
 
 
 SYSTEM_PROMPT = """Read every pipe note in the region, in visual order. Follow the supplied rules. Return JSON only.
@@ -65,6 +78,8 @@ Include one entry in "segments" per independent route.
 @dataclass(slots=True)
 class LLMError(Exception):
     message: str
+    status_code: int = 0
+    detail: str = ""
 
     def __str__(self) -> str:
         return self.message
@@ -146,6 +161,9 @@ class LLMClient:
                 # some reasoning models reject a temperature override, so let
                 # the provider use its default there.
                 body["temperature"] = 0
+            effort = normalize_reasoning_effort(self._settings.reasoning_effort)
+            if effort:
+                body["reasoning"] = {"effort": effort}
 
             try:
                 self._progress(f"等待接口响应（第 {attempt + 1} 次）")
@@ -153,8 +171,9 @@ class LLMClient:
                 event("request_started", attempt=attempt + 1,
                       endpoint=safe_endpoint(effective_base_url(self._settings)),
                       model=self._settings.model, timeout_s=self._timeout,
-                      provider=normalize_provider(self._settings.provider))
-                text = self._post_responses(body)
+                      provider=normalize_provider(self._settings.provider),
+                      reasoning_effort=effort or "default")
+                text = self._post_responses_with_fallback(body, effort)
                 event("request_finished", attempt=attempt + 1,
                       elapsed_s=round(perf_counter() - started, 3), response_chars=len(text))
                 self._progress("正在解析识别结果")
@@ -195,6 +214,30 @@ class LLMClient:
 
         raise LLMError(f"Model response JSON parsing failed: {last_error}")
 
+    def _post_responses_with_fallback(self, body: dict, effort: str) -> str:
+        if effort == "none":
+            candidates = ("none", "low", "")
+        elif effort:
+            candidates = (effort, "")
+        else:
+            candidates = ("",)
+        for index, current in enumerate(candidates):
+            payload = dict(body)
+            if current:
+                payload["reasoning"] = {"effort": current}
+            else:
+                payload.pop("reasoning", None)
+            try:
+                return self._post_responses(payload)
+            except LLMError as exc:
+                has_next = index + 1 < len(candidates)
+                if not current or not has_next or not _is_reasoning_param_error(exc.status_code, exc.detail):
+                    raise
+                next_effort = candidates[index + 1]
+                event("reasoning_fallback", from_effort=current,
+                      to_effort=next_effort or "default", detail=exc.detail[:300])
+        raise LLMError("Model request failed.")
+
     def _post_responses(self, body: dict) -> str:
         url = responses_url(self._settings)
         headers = request_headers(self._settings)
@@ -231,7 +274,9 @@ class LLMClient:
                 detail = _extract_error_text(exc.response)
                 raise LLMError(
                     f"Model request failed: {detail}"
-                    f"{_provider_error_hint(self._settings, exc.response.status_code, detail)}"
+                    f"{_provider_error_hint(self._settings, exc.response.status_code, detail)}",
+                    status_code=exc.response.status_code,
+                    detail=detail,
                 ) from exc
             data = response.json()
 

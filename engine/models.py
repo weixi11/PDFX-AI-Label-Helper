@@ -10,6 +10,7 @@ class AppSettings:
     base_url: str = ""
     api_key: str = ""
     model: str = ""
+    reasoning_effort: str = ""
     hotkey: str = "Ctrl+Alt+Q"
     rule_file: str = ""
     elevation_table_text: str = ""
