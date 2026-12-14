@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Windows.Forms;
+using PDFXEdit;
 namespace AIAnnotation
 {
     static class NativeTests
@@ -44,6 +45,27 @@ namespace AIAnnotation
         static void Run(string dir)
         {
             Check(Plugin.Data == dir);
+            // 分割视图手势策略（1.0.4）：另一个窗格的事件/UI 通知不能取消本窗格的手势，
+            // 捕获丢失后要等鼠标抬起，只有超时才放弃。
+            Check(GestureCapturePolicy.ShouldIgnoreEvent(true, false));
+            Check(!GestureCapturePolicy.ShouldIgnoreEvent(true, true));
+            Check(!GestureCapturePolicy.ShouldIgnoreEvent(false, false));
+            Check(GestureCapturePolicy.IsMouseActivityCode(0x0200));
+            Check(GestureCapturePolicy.IsMouseActivityCode(0x0201));
+            Check(GestureCapturePolicy.IsMouseActivityCode(0x0202));
+            Check(GestureCapturePolicy.IsMouseActivityCode(0x0203));
+            Check(GestureCapturePolicy.IsMouseActivityCode(0x0215));
+            Check(GestureCapturePolicy.IsMouseActivityCode((int)UIX_EventCodes.e_MouseCaptureLost));
+            Check(!GestureCapturePolicy.IsMouseActivityCode(0x1952));
+            Check(!GestureCapturePolicy.IsMouseActivityCode((int)UIX_EventCodes.e_ScrollChanged));
+            DateTime lost = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+            DateTime later = lost.AddMilliseconds(300);
+            Check(GestureCapturePolicy.TimeoutAnchor(lost, later) == later);
+            Check(GestureCapturePolicy.TimeoutAnchor(later, lost) == later);
+            Check(!GestureCapturePolicy.ShouldAbort(false, lost, lost.AddSeconds(5)));
+            Check(!GestureCapturePolicy.ShouldAbort(true, DateTime.MinValue, lost.AddSeconds(5)));
+            Check(!GestureCapturePolicy.ShouldAbort(true, lost, lost.AddMilliseconds(700)));
+            Check(GestureCapturePolicy.ShouldAbort(true, lost, lost.AddMilliseconds(900)));
             foreach (var v in new[] { "12.00 m", "15 ft", "2,000.5 mm", "3.50 m²", "4 m2", "6 cm^2" })
             {
                 Check(Label.Merge(v, "A") == "A\n" + v);

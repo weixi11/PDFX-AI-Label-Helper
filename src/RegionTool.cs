@@ -16,6 +16,9 @@ namespace AIAnnotation
         private bool captureOwned;
         private bool drawRegistered;
         private bool drawingFailed;
+        private bool otherViewEventLogged;
+        private DateTime captureLostAtUtc = DateTime.MinValue;
+        private DateTime lastGestureEventUtc = DateTime.MinValue;
         private tagPOINT pressPoint;
         private IPXV_PagesView gestureView;
         private uint gestureDocument;
@@ -101,15 +104,64 @@ namespace AIAnnotation
                     owner.Pause();
                     return;
                 }
-                if (e.Code == (int)UIX_EventCodes.e_MouseCaptureLost || e.Code == 0x0215 ||
-                    e.Code == (int)UIX_EventCodes.e_ScrollChanged)
+                // 页面工具是文档级的：分割视图下另一个窗格的焦点/滚动/布局事件也会送进来。
+                // 手势进行中只处理手势所在窗格的事件，其它窗格的事件一律忽略，否则一次
+                // 失焦/滚动就把正在进行的框选手势取消掉（分割视图框选失效的根因）。
+                if (GestureCapturePolicy.ShouldIgnoreEvent(pressed, SameComObject(view, gestureView)))
                 {
+                    if (!otherViewEventLogged)
+                    {
+                        otherViewEventLogged = true;
+                        Plugin.Log("Gesture ignored other-view event code=0x" + e.Code.ToString("X4"));
+                    }
+                    return;
+                }
+                // 超时兜底只按鼠标事件计时：其它 UI 通知（如 0x1952）在按下期间会持续到达，
+                // 不能拿它们刷新计时，否则真正的“UP 丢失”永远不会超时。
+                if (pressed && GestureCapturePolicy.IsMouseActivityCode(e.Code))
+                    lastGestureEventUtc = DateTime.UtcNow;
+                if (e.Code == (int)UIX_EventCodes.e_MouseCaptureLost || e.Code == 0x0215)
+                {
+                    // 分割视图（同一文档两个页面窗格）下，左键按下取得捕获后编辑器会立刻
+                    // 发一次捕获丢失（WM_CAPTURECHANGED / e_MouseCaptureLost），但鼠标抬起
+                    // 仍会送到同一页面视图。这里先不取消手势，等 UP 正常完成；只有 UP 超时
+                    // 不来（由 CheckGestureView 兜底）才放弃，否则分割视图框选全失效。
+                    if (pressed)
+                    {
+                        if (captureLostAtUtc == DateTime.MinValue)
+                        {
+                            captureLostAtUtc = DateTime.UtcNow;
+                            Plugin.Log("Gesture capture lost after mouse-down, waiting mouse-up");
+                        }
+                        return;
+                    }
                     CancelGesture();
+                    return;
+                }
+                if (e.Code == (int)UIX_EventCodes.e_ScrollChanged)
+                {
+                    if (!pressed)
+                    {
+                        CancelGesture();
+                        return;
+                    }
+                    // 分割视图下滚动通知也可能来自别的窗格；只有手势窗格真的滚动了才取消。
+                    tagPOINT scrollNow;
+                    tagSIZE scrollSize;
+                    view.Obj.GetScrollInfo(out scrollNow, out scrollSize);
+                    if (scrollNow.x != gestureScroll.x || scrollNow.y != gestureScroll.y)
+                    {
+                        Plugin.Log("Gesture scroll changed while pressed, cancel");
+                        CancelGesture();
+                    }
                     return;
                 }
 
                 if (pressed && !MatchesGestureView(view))
+                {
+                    Plugin.Log("Gesture view state changed, cancel");
                     CancelGesture();
+                }
 
                 if (e.Code == 0x0201)
                 {
@@ -167,6 +219,7 @@ namespace AIAnnotation
             pickingGesture = owner.IsPicking;
             pressed = true;
             dragged = false;
+            lastGestureEventUtc = DateTime.UtcNow;
 
 #if !HOSTTEST
             view.Obj.CaptureMouse();
@@ -252,7 +305,12 @@ namespace AIAnnotation
             CancelGesture();
             if (wasPicking && wasDragged && pageRegion.right - pageRegion.left > 0.1 &&
                 pageRegion.top - pageRegion.bottom > 0.1)
+            {
+                Plugin.Log("Gesture box page=" + pageIndex + " region=" +
+                    pageRegion.left.ToString("0.###") + "," + pageRegion.bottom.ToString("0.###") + ".." +
+                    pageRegion.right.ToString("0.###") + "," + pageRegion.top.ToString("0.###"));
                 owner.Region(view.Doc, pageIndex, pageRegion, displayRotation);
+            }
         }
 
         public void CheckGestureView()
@@ -261,6 +319,18 @@ namespace AIAnnotation
                 return;
             try
             {
+                // 捕获被编辑器收走后鼠标抬起迟迟不来（真正的中断）：超时兜底取消手势。
+                // 等待 UP 期间不再按 document.ActiveView 校验，避免分割视图切换窗格时误杀。
+                if (captureLostAtUtc != DateTime.MinValue)
+                {
+                    DateTime anchor = GestureCapturePolicy.TimeoutAnchor(captureLostAtUtc, lastGestureEventUtc);
+                    if (GestureCapturePolicy.ShouldAbort(pressed, anchor, DateTime.UtcNow))
+                    {
+                        Plugin.Log("Gesture cancel: no mouse-up after capture lost");
+                        CancelGesture();
+                    }
+                    return;
+                }
                 IPXV_MainView main = owner.Instance == null ? null : owner.Instance.ActiveMainView;
                 IPXV_Document document =
                     main == null || main.ActiveDocView == null ? null : main.ActiveDocView.Doc;
@@ -310,6 +380,9 @@ namespace AIAnnotation
             captureOwned = false;
             drawRegistered = false;
             drawingFailed = false;
+            otherViewEventLogged = false;
+            captureLostAtUtc = DateTime.MinValue;
+            lastGestureEventUtc = DateTime.MinValue;
             gestureView = null;
 
             selectionRect = new tagRECT();

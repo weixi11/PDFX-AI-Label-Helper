@@ -9,7 +9,7 @@ namespace AIAnnotation
     internal sealed class Preferences : View
     {
         const string Go = "https://opencode.ai/inference/go/openai/v1";
-        internal const string VersionTag = "v1.0.3";
+        internal const string VersionTag = "v1.0.4";
         readonly Plugin plugin;
         readonly ComboBox provider, model;
         readonly TextBox endpoint, key, rule, shortcut, notes;

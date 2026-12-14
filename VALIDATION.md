@@ -1,3 +1,13 @@
+# v1.0.4 验证记录
+
+修复分割视图（视图 → 分割）下框选识别失效。与取字连续圈注 1.8.16 的同类问题同一根因：页面工具是文档级的，分割视图两个窗格的焦点、滚动、布局事件都会进同一个 OnProcessViewEvent；旧逻辑在手势进行中收到另一个窗格的事件（实测 UIX `e_Notify`，0x1952）就取消手势，左键按下取得捕获后编辑器立刻发出的捕获丢失（WM_CAPTURECHANGED / e_MouseCaptureLost）也被当成中断，UP 到达时 pressed 已为 False，框选无效。
+
+修改：新增 `src/GestureCapturePolicy.cs` 纯逻辑（其它窗格事件忽略、只按鼠标事件计时、捕获丢失后 800ms 超时兜底）；`src/RegionTool.cs` 手势进行中忽略非手势窗格的事件，捕获丢失后等 UP 正常完成，滚动通知只有手势窗格真的滚动才取消，并新增 `Gesture ignored other-view event` / `Gesture box page=... region=...` 日志。
+
+构建与测试：原生检查 72 项通过（新增 17 项手势策略检查），本轮未改引擎。独立副本（PDF-XChange Editor 10.8.4.409 x64）分割视图 before/after 对比：1.0.3 左右窗格框选均无反应（boxOk=0/2，无选区预览）；1.0.4 左右窗格框选均完成（boxOk=2/2，各出现 1 个选区预览窗，日志 `Gesture box page=0 region=...`），单视图回归 boxOk=1/1。证据在 `CircleStampPlugin/output/ai-split-20261214/`（report-before/after/normal.txt、plugin-*.log）。
+
+未覆盖：真实图纸上的识别准确率与耗时、拖拽跨两个窗格、150% DPI、旋转页面；安装包引擎沿用 1.0.3，本轮未重新打包引擎。
+
 # v1.0.3 验证记录
 
 55 项原生检查、17 个引擎测试和 64 项旧助手兼容用例通过。独立宿主验证了结果卡片、异常组阻止填入、确认后仍拦截 PENDING、手工修正后重新确认、写入撤销、保存重开和预览。正式包通过安装及失败回滚检查，独立副本中与取字连续圈注 1.8.14 一起加载成功。
